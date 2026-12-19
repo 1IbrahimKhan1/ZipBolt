@@ -1,0 +1,39 @@
+[package]
+name = "zipbolt_core"
+version = "0.2.0"
+edition = "2021"
+description = "Hardened, high-speed native archive engine for ZipBolt Android (exposed via JNI)."
+license = "MIT"
+
+[lib]
+name = "zipbolt_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = "0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+walkdir = "2"
+chrono = "0.4"
+rayon = "1"
+
+# Archive formats & compression
+zip = { version = "2", default-features = false, features = ["deflate", "bzip2", "zstd", "aes-crypto", "time"] }
+tar = "0.4"
+flate2 = "1"
+bzip2 = "0.4"
+xz2 = "0.1"
+zstd = "0.13"
+sevenz-rust = "0.6"
+
+# Integrity & hashing
+crc32fast = "1"
+sha2 = "0.10"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "unwind"
