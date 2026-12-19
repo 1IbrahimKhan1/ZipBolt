@@ -54,15 +54,18 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
 
+      - name: Rename APK to ZipBolt.apk
+        run: mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/ZipBolt.apk
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ZipBolt-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ZipBolt-apk
+          path: app/build/outputs/apk/debug/ZipBolt.apk
 
       - name: Publish to GitHub Releases
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: app/build/outputs/apk/debug/ZipBolt.apk
           generate_release_notes: true
