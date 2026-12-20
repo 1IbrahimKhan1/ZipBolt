@@ -1,7 +1,18 @@
 package com.zipbolt.app.ui
 
 import android.os.Environment
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -9,24 +20,35 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zipbolt.app.ArchiveEntryModel
-import com.zipbolt.app.ZipBoltBridge
 import com.zipbolt.app.SecurityReportModel
+import com.zipbolt.app.ZipBoltBridge
 import com.zipbolt.app.data.AppSettingsState
+import com.zipbolt.app.data.SortMode
 import com.zipbolt.app.theme.ZipBoltThemePreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private data class BrowserRow(
     val name: String,
@@ -67,11 +89,16 @@ fun BrowserScreen(
     settings: AppSettingsState,
     themePreset: ZipBoltThemePreset,
     initialArchivePath: String?,
+    incomingArchiveNonce: Int = 0,
     hasAllFilesAccess: Boolean,
     onRequestAllFilesAccess: () -> Unit,
+    onSettingsChange: (AppSettingsState) -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val appCacheDir = LocalContext.current.cacheDir.absolutePath
+    val haptic = LocalHapticFeedback.current
+    val clipboardManager = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     val rootDir = remember { Environment.getExternalStorageDirectory() ?: File("/storage/emulated/0") }
@@ -79,6 +106,27 @@ fun BrowserScreen(
     var currentArchive by remember { mutableStateOf<File?>(initialArchivePath?.let(::File)?.takeIf { it.exists() }) }
     var archiveInnerDir by remember { mutableStateOf("") }
     var archiveEntries by remember { mutableStateOf<List<ArchiveEntryModel>>(emptyList()) }
+    var fsItems by remember { mutableStateOf<List<File>>(emptyList()) }
+
+    LaunchedEffect(initialArchivePath, incomingArchiveNonce) {
+        val path = initialArchivePath ?: return@LaunchedEffect
+        val file = File(path)
+        if (file.exists() && file.isFile) {
+            currentArchive = file
+            archiveInnerDir = ""
+            selectedPaths = emptySet()
+        }
+    }
+
+    LaunchedEffect(currentDir, currentArchive, refreshTrigger) {
+        if (currentArchive == null) {
+            val dir = currentDir
+            val listed = withContext(Dispatchers.IO) {
+                dir.listFiles()?.toList() ?: emptyList()
+            }
+            fsItems = listed
+        }
+    }
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -90,6 +138,9 @@ fun BrowserScreen(
     var pendingScan by remember { mutableStateOf<Triple<File, String, String>?>(null) }
     var scanResultDialog by remember { mutableStateOf<Pair<SecurityReportModel, () -> Unit>?>(null) }
     var showCompressDialog by remember { mutableStateOf(false) }
+    var showNewFolderDialog by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<File?>(null) }
+    var fileClipboard by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) } // (paths, isMove)
     var splitTarget by remember { mutableStateOf<File?>(null) }
     var checksumDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -97,6 +148,7 @@ fun BrowserScreen(
     LaunchedEffect(currentArchive, refreshTrigger) {
         val arch = currentArchive
         if (arch != null) {
+            archiveEntries = emptyList()
             isBusy = true
             busyLabel = "Reading archive..."
             val result = withContext(Dispatchers.IO) { ZipBoltBridge.listArchive(arch.absolutePath) }
@@ -126,7 +178,18 @@ fun BrowserScreen(
         }
     }
 
-    val rows = remember(currentDir, currentArchive, archiveInnerDir, archiveEntries, searchQuery, settings, refreshTrigger) {
+    val rows = remember(
+        currentDir,
+        currentArchive,
+        archiveInnerDir,
+        archiveEntries,
+        fsItems,
+        searchQuery,
+        settings.showHidden,
+        settings.foldersFirst,
+        settings.sortMode,
+        settings.sortAscending
+    ) {
         val baseRows = if (currentArchive != null) {
             val prefix = if (archiveInnerDir.isEmpty()) "" else "${archiveInnerDir.trimEnd('/')}/"
             val seenDirs = mutableSetOf<String>()
@@ -166,7 +229,7 @@ fun BrowserScreen(
             }
             list
         } else {
-            (currentDir.listFiles() ?: emptyArray())
+            fsItems
                 .filter { settings.showHidden || !it.name.startsWith(".") }
                 .map { f ->
                     BrowserRow(
@@ -180,12 +243,42 @@ fun BrowserScreen(
                 }
         }
 
+        val comparator = Comparator<BrowserRow> { a, b ->
+            if (settings.foldersFirst && a.isDir != b.isDir) {
+                return@Comparator if (a.isDir) -1 else 1
+            }
+            val raw = when (settings.sortMode) {
+                SortMode.NAME -> a.name.lowercase().compareTo(b.name.lowercase())
+                SortMode.SIZE -> a.sizeBytes.compareTo(b.sizeBytes)
+                SortMode.TYPE -> {
+                    val extA = a.name.substringAfterLast('.', "").lowercase()
+                    val extB = b.name.substringAfterLast('.', "").lowercase()
+                    val c = extA.compareTo(extB)
+                    if (c != 0) c else a.name.lowercase().compareTo(b.name.lowercase())
+                }
+            }
+            if (settings.sortAscending) raw else -raw
+        }
+
         baseRows
             .filter { searchQuery.isBlank() || it.name.contains(searchQuery, ignoreCase = true) }
-            .sortedWith(
-                compareByDescending<BrowserRow> { settings.foldersFirst && it.isDir }
-                    .thenBy { it.name.lowercase() }
-            )
+            .sortedWith(comparator)
+    }
+
+    BackHandler(enabled = currentArchive != null || currentDir != rootDir) {
+        if (currentArchive != null) {
+            val trimmed = archiveInnerDir.trimEnd('/')
+            if (trimmed.isEmpty()) {
+                currentArchive = null
+                archiveEntries = emptyList()
+            } else {
+                val idx = trimmed.lastIndexOf('/')
+                archiveInnerDir = if (idx >= 0) trimmed.substring(0, idx) else ""
+            }
+        } else {
+            currentDir.parentFile?.let { currentDir = it }
+        }
+        selectedPaths = emptySet()
     }
 
     Scaffold(
@@ -203,6 +296,11 @@ fun BrowserScreen(
                         Text(
                             text = if (currentArchive != null) {
                                 "Archive/$archiveInnerDir"
+                            } else if (selectedPaths.isNotEmpty()) {
+                                val totalBytes = rows
+                                    .filter { it.fsPath != null && selectedPaths.contains(it.fsPath) && !it.isDir }
+                                    .sumOf { it.sizeBytes }
+                                "${selectedPaths.size} selected • ${formatBytes(totalBytes)}"
                             } else {
                                 currentDir.absolutePath
                             },
@@ -230,22 +328,97 @@ fun BrowserScreen(
                             }
                             selectedPaths = emptySet()
                         }) {
-                            Icon(Icons.Default.ArrowBack, contentDescription = "Up")
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Up")
                         }
                     }
                 },
                 actions = {
                     if (currentArchive == null && selectedPaths.isNotEmpty()) {
+                        IconButton(onClick = {
+                            val allFs = rows.mapNotNull { it.fsPath }.toSet()
+                            selectedPaths = if (selectedPaths.size == allFs.size) emptySet() else allFs
+                        }) {
+                            Icon(Icons.Default.SelectAll, contentDescription = "Select all")
+                        }
                         if (selectedPaths.size == 1) {
                             val single = File(selectedPaths.first())
                             if (single.isFile) {
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        isBusy = true
+                                        busyLabel = "Computing checksums..."
+                                        val res = withContext(Dispatchers.IO) {
+                                            ZipBoltBridge.fileChecksums(single.absolutePath)
+                                        }
+                                        isBusy = false
+                                        res.onSuccess { c ->
+                                            checksumDialog = single.name to "CRC32: ${c.crc32}\n\nSHA-256:\n${c.sha256}"
+                                        }.onFailure {
+                                            snackbarHostState.showSnackbar("Checksum failed: ${it.message}")
+                                        }
+                                    }
+                                }) {
+                                    Icon(Icons.Default.Fingerprint, contentDescription = "Checksums")
+                                }
                                 IconButton(onClick = { splitTarget = single }) {
                                     Icon(Icons.Default.CallSplit, contentDescription = "Split file")
                                 }
                             }
+                            IconButton(onClick = {
+                                scope.launch {
+                                    val info = withContext(Dispatchers.IO) {
+                                        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                                        val modified = fmt.format(Date(single.lastModified()))
+                                        val perms = buildString {
+                                            append(if (single.canRead()) "r" else "-")
+                                            append(if (single.canWrite()) "w" else "-")
+                                        }
+                                        if (single.isDirectory) {
+                                            var count = 0
+                                            var size = 0L
+                                            runCatching {
+                                                single.walkTopDown().maxDepth(6).forEach { f ->
+                                                    if (f != single) {
+                                                        count++
+                                                        if (f.isFile) size += f.length()
+                                                    }
+                                                }
+                                            }
+                                            "Type: Folder\nItems (up to depth 6): $count\nTotal Size: ${formatBytes(size)}\nModified: $modified\nPermissions: $perms\n\nPath:\n${single.absolutePath}"
+                                        } else {
+                                            "Type: File\nSize: ${formatBytes(single.length())} (${single.length()} B)\nModified: $modified\nPermissions: $perms\n\nPath:\n${single.absolutePath}"
+                                        }
+                                    }
+                                    checksumDialog = single.name to info
+                                }
+                            }) {
+                                Icon(Icons.Default.Info, contentDescription = "Properties")
+                            }
+                            IconButton(onClick = { renameTarget = single }) {
+                                Icon(Icons.Default.DriveFileRenameOutline, contentDescription = "Rename")
+                            }
+                        }
+                        IconButton(onClick = {
+                            fileClipboard = selectedPaths.toList() to false
+                            selectedPaths = emptySet()
+                        }) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy")
+                        }
+                        IconButton(onClick = {
+                            fileClipboard = selectedPaths.toList() to true
+                            selectedPaths = emptySet()
+                        }) {
+                            Icon(Icons.Default.ContentCut, contentDescription = "Move")
                         }
                         IconButton(onClick = { confirmDelete = true }) {
                             Icon(Icons.Default.Delete, contentDescription = "Delete selected")
+                        }
+                    } else if (currentArchive == null) {
+                        IconButton(onClick = { refreshTrigger++ }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                        }
+                        IconButton(onClick = { showNewFolderDialog = true }) {
+                            Icon(Icons.Default.CreateNewFolder, contentDescription = "New folder")
                         }
                     }
                     IconButton(onClick = onOpenSettings) {
@@ -255,18 +428,24 @@ fun BrowserScreen(
             )
         },
         floatingActionButton = {
-            if (currentArchive == null && selectedPaths.isNotEmpty()) {
-                ExtendedFloatingActionButton(
-                    onClick = { showCompressDialog = true },
-                    icon = { Icon(Icons.Default.Archive, contentDescription = null) },
-                    text = { Text("Compress (${selectedPaths.size})") }
-                )
-            } else if (currentArchive != null) {
-                ExtendedFloatingActionButton(
-                    onClick = { extractTarget = currentArchive },
-                    icon = { Icon(Icons.Default.Unarchive, contentDescription = null) },
-                    text = { Text("Scan & Extract") }
-                )
+            AnimatedVisibility(
+                visible = (currentArchive == null && selectedPaths.isNotEmpty()) || currentArchive != null,
+                enter = scaleIn(tween(180)) + fadeIn(tween(160)),
+                exit = scaleOut(tween(150)) + fadeOut(tween(140))
+            ) {
+                if (currentArchive == null) {
+                    ExtendedFloatingActionButton(
+                        onClick = { showCompressDialog = true },
+                        icon = { Icon(Icons.Default.Archive, contentDescription = null) },
+                        text = { Text("Compress (${selectedPaths.size})") }
+                    )
+                } else {
+                    ExtendedFloatingActionButton(
+                        onClick = { extractTarget = currentArchive },
+                        icon = { Icon(Icons.Default.Unarchive, contentDescription = null) },
+                        text = { Text("Scan & Extract") }
+                    )
+                }
             }
         }
     ) { padding ->
@@ -275,7 +454,11 @@ fun BrowserScreen(
                 .padding(padding)
                 .fillMaxSize()
         ) {
-            if (!hasAllFilesAccess) {
+            AnimatedVisibility(
+                visible = !hasAllFilesAccess,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -297,8 +480,12 @@ fun BrowserScreen(
                 }
             }
 
-            // Quick bookmarks bar
-            if (currentArchive == null) {
+            // Quick bookmarks + sort bar
+            AnimatedVisibility(
+                visible = currentArchive == null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
                 Row(
                     modifier = Modifier
                         .horizontalScroll(rememberScrollState())
@@ -322,6 +509,23 @@ fun BrowserScreen(
                             label = { Text(label) }
                         )
                     }
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            val next = when (settings.sortMode) {
+                                SortMode.NAME -> SortMode.SIZE
+                                SortMode.SIZE -> SortMode.TYPE
+                                SortMode.TYPE -> SortMode.NAME
+                            }
+                            onSettingsChange(settings.copy(sortMode = next))
+                        },
+                        label = { Text("Sort: ${settings.sortMode.label}") }
+                    )
+                    FilterChip(
+                        selected = !settings.sortAscending,
+                        onClick = { onSettingsChange(settings.copy(sortAscending = !settings.sortAscending)) },
+                        label = { Text(if (settings.sortAscending) "A→Z" else "Z→A") }
+                    )
                 }
             }
 
@@ -330,13 +534,24 @@ fun BrowserScreen(
                 onValueChange = { searchQuery = it },
                 placeholder = { Text("Filter files...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear filter")
+                        }
+                    }
+                },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 4.dp)
             )
 
-            if (isBusy) {
+            AnimatedVisibility(
+                visible = isBusy,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -353,9 +568,107 @@ fun BrowserScreen(
                 }
             }
 
+
+            AnimatedVisibility(
+                visible = currentArchive == null && fileClipboard != null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                val clip = fileClipboard
+                if (clip != null) {
+                    val (clipPaths, isMove) = clip
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${if (isMove) "Move" else "Copy"} ${clipPaths.size} item(s) here?",
+                                modifier = Modifier.weight(1f),
+                                fontSize = 13.sp
+                            )
+                            TextButton(onClick = { fileClipboard = null }) { Text("Cancel") }
+                            Button(onClick = {
+                                val destDir = currentDir
+                                fileClipboard = null
+                                scope.launch(Dispatchers.IO) {
+                                    var count = 0
+                                    var skipped = 0
+                                    clipPaths.forEach { srcStr ->
+                                        val src = File(srcStr)
+                                        if (!src.exists()) {
+                                            skipped++
+                                            return@forEach
+                                        }
+                                        val dst = File(destDir, src.name)
+                                        val srcCanon = runCatching { src.canonicalPath }.getOrDefault(src.absolutePath)
+                                        val dstCanon = runCatching { dst.canonicalPath }.getOrDefault(dst.absolutePath)
+                                        // Guard against copying/moving a folder into itself or a subdirectory
+                                        if (dstCanon == srcCanon || (src.isDirectory && dstCanon.startsWith(srcCanon + File.separator))) {
+                                            skipped++
+                                            return@forEach
+                                        }
+                                        val ok = if (isMove) {
+                                            src.renameTo(dst) || runCatching {
+                                                src.copyRecursively(dst, overwrite = true) && src.deleteRecursively()
+                                            }.getOrDefault(false)
+                                        } else {
+                                            runCatching { src.copyRecursively(dst, overwrite = true) }.getOrDefault(false)
+                                        }
+                                        if (ok) count++ else skipped++
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        refreshTrigger++
+                                        val action = if (isMove) "Moved" else "Copied"
+                                        val msg = if (skipped > 0) "$action $count item(s), skipped $skipped" else "$action $count item(s)"
+                                        snackbarHostState.showSnackbar(msg)
+                                    }
+                                }
+                            }) { Text("Paste") }
+                        }
+                    }
+                }
+            }
+
+            if (rows.isEmpty() && !isBusy) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (searchQuery.isNotBlank()) Icons.Default.SearchOff else Icons.Default.FolderOpen,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Text(
+                            text = if (searchQuery.isNotBlank()) "No matching files" else "This folder is empty",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(rows, key = { it.fsPath ?: it.archiveInnerPath ?: it.name }) { row ->
                     val isSelected = row.fsPath != null && selectedPaths.contains(row.fsPath)
+                    val rowBg by animateColorAsState(
+                        targetValue = if (isSelected) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        } else {
+                            Color.Transparent
+                        },
+                        animationSpec = tween(180),
+                        label = "row_bg"
+                    )
                     val icon = when {
                         row.isDir -> Icons.Default.Folder
                         row.isArchive -> Icons.Default.FolderZip
@@ -370,7 +683,9 @@ fun BrowserScreen(
 
                     Row(
                         modifier = Modifier
+                            .animateItem()
                             .fillMaxWidth()
+                            .background(rowBg)
                             .combinedClickable(
                                 onClick = {
                                     if (row.fsPath != null && selectedPaths.isNotEmpty()) {
@@ -404,6 +719,7 @@ fun BrowserScreen(
                                 },
                                 onLongClick = {
                                     if (row.fsPath != null) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         selectedPaths = if (isSelected) selectedPaths - row.fsPath else selectedPaths + row.fsPath
                                     }
                                 }
@@ -458,14 +774,53 @@ fun BrowserScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant, thickness = 0.5.dp)
                 }
             }
+            }
         }
+    }
+
+    if (showNewFolderDialog) {
+        var folderName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNewFolderDialog = false },
+            title = { Text("New Folder") },
+            text = {
+                OutlinedTextField(
+                    value = folderName,
+                    onValueChange = { folderName = it },
+                    label = { Text("Folder name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val clean = folderName.trim().replace(Regex("[/\\\\:*?\"<>|]"), "_")
+                    if (clean.isNotEmpty() && clean != "." && clean != "..") {
+                        val target = File(currentDir, clean)
+                        val msg = when {
+                            target.exists() -> "Folder $clean already exists"
+                            target.mkdirs() -> "Created folder $clean"
+                            else -> "Could not create folder"
+                        }
+                        refreshTrigger++
+                        scope.launch {
+                            snackbarHostState.showSnackbar(msg)
+                        }
+                    }
+                    showNewFolderDialog = false
+                }) { Text("Create") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewFolderDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 
     extractTarget?.let { arch ->
         ExtractDialog(
             archiveName = arch.name,
             defaultDestDir = if (settings.extractToSubfolder) {
-                File(arch.parentFile, arch.nameWithoutExtension.removeSuffix(".tar")).absolutePath
+                File(arch.parentFile ?: currentDir, arch.nameWithoutExtension.removeSuffix(".tar")).absolutePath
             } else {
                 (arch.parentFile ?: currentDir).absolutePath
             },
@@ -555,7 +910,7 @@ fun BrowserScreen(
                     isBusy = true
                     busyLabel = "Compressing $name..."
                     val res = withContext(Dispatchers.IO) {
-                        ZipBoltBridge.createArchive(sources, outPath, formatId, level, pw)
+                        ZipBoltBridge.createArchive(sources, outPath, formatId, level, pw, appCacheDir)
                     }
                     isBusy = false
                     selectedPaths = emptySet()
@@ -578,10 +933,20 @@ fun BrowserScreen(
                         confirmDelete = false
                         val toDelete = selectedPaths.toList()
                         scope.launch(Dispatchers.IO) {
-                            toDelete.forEach { File(it).deleteRecursively() }
+                            var deleted = 0
+                            var failed = 0
+                            toDelete.forEach { path ->
+                                if (runCatching { File(path).deleteRecursively() }.getOrDefault(false)) {
+                                    deleted++
+                                } else {
+                                    failed++
+                                }
+                            }
                             withContext(Dispatchers.Main) {
                                 selectedPaths = emptySet()
                                 refreshTrigger++
+                                val msg = if (failed > 0) "Deleted $deleted, failed $failed" else "Deleted $deleted item(s)"
+                                snackbarHostState.showSnackbar(msg)
                             }
                         }
                     },
@@ -594,13 +959,58 @@ fun BrowserScreen(
         )
     }
 
+    renameTarget?.let { target ->
+        var newName by remember(target.absolutePath) { mutableStateOf(target.name) }
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Rename") },
+            text = {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("New name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val clean = newName.trim().replace(Regex("[/\\\\:*?\"<>|]"), "_")
+                    renameTarget = null
+                    if (clean.isNotEmpty() && clean != "." && clean != ".." && clean != target.name) {
+                        val dest = File(target.parentFile ?: currentDir, clean)
+                        val msg = if (dest.exists()) {
+                            "A file named $clean already exists"
+                        } else if (target.renameTo(dest)) {
+                            "Renamed to $clean"
+                        } else {
+                            "Rename failed"
+                        }
+                        selectedPaths = emptySet()
+                        refreshTrigger++
+                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                    }
+                }) { Text("Rename") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
     checksumDialog?.let { (title, summary) ->
         AlertDialog(
             onDismissRequest = { checksumDialog = null },
-            title = { Text("Integrity Check — $title") },
+            title = { Text("Details — $title") },
             text = { Text(summary) },
             confirmButton = {
                 TextButton(onClick = { checksumDialog = null }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    clipboardManager.setText(AnnotatedString(summary))
+                    scope.launch { snackbarHostState.showSnackbar("Copied to clipboard") }
+                }) { Text("Copy") }
             }
         )
     }

@@ -114,7 +114,13 @@ pub fn extract_archive(
             conflict_policy,
             security_policy,
         ),
-        ArchiveFormat::SevenZ => sevenz_handler::extract_7z(archive_path, dest_dir, password),
+        ArchiveFormat::SevenZ => sevenz_handler::extract_7z(
+            archive_path,
+            dest_dir,
+            password,
+            conflict_policy,
+            security_policy,
+        ),
     };
 
     if is_cancelled() {
@@ -130,6 +136,7 @@ pub fn create_archive(
     format: ArchiveFormat,
     level: i32,
     password: Option<&str>,
+    cache_dir: Option<&Path>,
 ) -> Result<()> {
     reset_cancel();
     if sources.is_empty() {
@@ -153,7 +160,7 @@ pub fn create_archive(
         | ArchiveFormat::TarZst
         | ArchiveFormat::TarBz2
         | ArchiveFormat::TarXz => tar_handler::create_tar(sources, output_path, format, level),
-        ArchiveFormat::SevenZ => sevenz_handler::create_7z(sources, output_path),
+        ArchiveFormat::SevenZ => sevenz_handler::create_7z(sources, output_path, cache_dir),
     };
 
     if is_cancelled() {
@@ -208,6 +215,9 @@ pub fn collect_inputs(sources: &[PathBuf]) -> Result<Vec<(PathBuf, String, bool)
                 .filter_map(|e| e.ok())
             {
                 let p = entry.path();
+                if p.is_symlink() {
+                    continue;
+                }
                 let rel = p
                     .strip_prefix(base_parent)
                     .unwrap_or(p)

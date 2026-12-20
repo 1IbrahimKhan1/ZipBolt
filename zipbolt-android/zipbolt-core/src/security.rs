@@ -152,7 +152,7 @@ impl<'a> BombGuard<'a> {
     }
 
     pub fn record_bytes(&mut self, file_written: u64, chunk_len: u64) -> Result<()> {
-        if file_written + chunk_len > self.policy.max_single_file_bytes {
+        if file_written.saturating_add(chunk_len) > self.policy.max_single_file_bytes {
             bail!(
                 "Decompression bomb protection: file exceeded {} bytes while extracting",
                 self.policy.max_single_file_bytes
@@ -196,8 +196,11 @@ pub fn scan_entries(entries: &[ArchiveEntry], policy: &SecurityPolicy) -> Securi
         }
 
         let norm = entry.path.replace('\\', "/");
+        let b = norm.as_bytes();
+        let has_drive = b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic();
         if norm.contains('\0')
             || norm.starts_with('/')
+            || has_drive
             || norm.split('/').any(|seg| seg == "..")
         {
             findings.push(SecurityFinding {

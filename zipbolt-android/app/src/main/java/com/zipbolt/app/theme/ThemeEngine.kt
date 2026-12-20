@@ -1,11 +1,18 @@
 package com.zipbolt.app.theme
 
+import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 
 data class ZipBoltThemePreset(
     val id: String,
@@ -105,30 +112,50 @@ object ThemeEngine {
 @Composable
 fun ZipBoltTheme(
     preset: ZipBoltThemePreset,
+    useDynamicColor: Boolean = false,
     customAccentHex: String = "",
     content: @Composable () -> Unit
 ) {
-    val accent = ThemeEngine.parseHexOrNull(customAccentHex) ?: preset.primary
-    val scheme: ColorScheme = if (preset.isDark) {
-        darkColorScheme(
-            primary = accent,
-            background = preset.background,
-            surface = preset.surface,
-            surfaceVariant = preset.surfaceVariant,
-            onBackground = preset.onBackground,
-            onSurface = preset.onBackground,
-            onSurfaceVariant = preset.onSurfaceVariant
-        )
+    val context = LocalContext.current
+    val baseScheme: ColorScheme = if (useDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (preset.isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else {
-        lightColorScheme(
-            primary = accent,
-            background = preset.background,
-            surface = preset.surface,
-            surfaceVariant = preset.surfaceVariant,
-            onBackground = preset.onBackground,
-            onSurface = preset.onBackground,
-            onSurfaceVariant = preset.onSurfaceVariant
-        )
+        val accent = ThemeEngine.parseHexOrNull(customAccentHex) ?: preset.primary
+        if (preset.isDark) {
+            darkColorScheme(
+                primary = accent,
+                background = preset.background,
+                surface = preset.surface,
+                surfaceVariant = preset.surfaceVariant,
+                onBackground = preset.onBackground,
+                onSurface = preset.onBackground,
+                onSurfaceVariant = preset.onSurfaceVariant
+            )
+        } else {
+            lightColorScheme(
+                primary = accent,
+                background = preset.background,
+                surface = preset.surface,
+                surfaceVariant = preset.surfaceVariant,
+                onBackground = preset.onBackground,
+                onSurface = preset.onBackground,
+                onSurfaceVariant = preset.onSurfaceVariant
+            )
+        }
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+
+    // Smooth color transitions when switching themes or toggling Material You
+    val spec = tween<Color>(durationMillis = 280)
+    val primary by animateColorAsState(baseScheme.primary, spec, label = "primary")
+    val background by animateColorAsState(baseScheme.background, spec, label = "background")
+    val surface by animateColorAsState(baseScheme.surface, spec, label = "surface")
+    val surfaceVariant by animateColorAsState(baseScheme.surfaceVariant, spec, label = "surfaceVariant")
+
+    val animatedScheme = baseScheme.copy(
+        primary = primary,
+        background = background,
+        surface = surface,
+        surfaceVariant = surfaceVariant
+    )
+    MaterialTheme(colorScheme = animatedScheme, content = content)
 }

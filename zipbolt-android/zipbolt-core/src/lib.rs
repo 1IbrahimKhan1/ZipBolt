@@ -71,7 +71,7 @@ fn parse_policy(policy_json: &str) -> SecurityPolicy {
 
 #[no_mangle]
 pub extern "system" fn Java_com_zipbolt_app_ZipBoltBridge_engineVersion(
-    mut env: JNIEnv,
+    env: JNIEnv,
     _class: JClass,
 ) -> jstring {
     env.new_string(format!("zipbolt-core {} (hardened)", env!("CARGO_PKG_VERSION")))
@@ -165,19 +165,26 @@ pub extern "system" fn Java_com_zipbolt_app_ZipBoltBridge_createArchiveNative(
     format_id: JString,
     level: jint,
     password: JString,
+    cache_dir: JString,
 ) -> jstring {
     let srcs_raw = get_string(&mut env, sources_json);
     let out = get_string(&mut env, output_path);
     let fmt_id = get_string(&mut env, format_id);
     let pw = get_string(&mut env, password);
+    let cache = get_string(&mut env, cache_dir);
     safe_jni(&mut env, || {
         let pw_opt = if pw.is_empty() { None } else { Some(pw.as_str()) };
+        let cache_opt = if cache.is_empty() {
+            None
+        } else {
+            Some(Path::new(&cache))
+        };
         let srcs: Vec<String> = serde_json::from_str(&srcs_raw)?;
         let paths: Vec<PathBuf> = srcs.into_iter().map(PathBuf::from).collect();
         let fmt = ArchiveFormat::from_id(&fmt_id)
             .or_else(|| ArchiveFormat::from_extension(Path::new(&out)))
             .unwrap_or(ArchiveFormat::ZipDeflate);
-        engine::create_archive(&paths, Path::new(&out), fmt, level as i32, pw_opt)?;
+        engine::create_archive(&paths, Path::new(&out), fmt, level as i32, pw_opt, cache_opt)?;
         Ok(out)
     })
 }

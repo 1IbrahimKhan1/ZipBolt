@@ -75,7 +75,8 @@ object ZipBoltBridge {
         outputPath: String,
         formatId: String,
         level: Int,
-        password: String
+        password: String,
+        cacheDir: String
     ): String
     private external fun testArchiveNative(archivePath: String, password: String): String
     private external fun fileChecksumsNative(path: String): String
@@ -157,10 +158,11 @@ object ZipBoltBridge {
         outputPath: String,
         formatId: String,
         level: Int,
-        password: String = ""
+        password: String = "",
+        cacheDir: String = ""
     ): Result<String> = runCatching {
         val jsonSources = JSONArray(sources).toString()
-        val obj = JSONObject(createArchiveNative(jsonSources, outputPath, formatId, level, password))
+        val obj = JSONObject(createArchiveNative(jsonSources, outputPath, formatId, level, password, cacheDir))
         if (!obj.optBoolean("ok")) error(obj.optString("error", "Compression failed"))
         obj.getString("data")
     }

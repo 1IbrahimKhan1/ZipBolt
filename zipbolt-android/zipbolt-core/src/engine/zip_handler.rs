@@ -13,7 +13,7 @@ use crate::security::{safe_join, BombGuard, SecurityPolicy};
 pub fn list_zip(path: &Path) -> Result<Vec<ArchiveEntry>> {
     let file = File::open(path).with_context(|| format!("Cannot open {}", path.display()))?;
     let mut archive = ZipArchive::new(BufReader::with_capacity(IO_BUFFER_SIZE, file))?;
-    let mut entries = Vec::with_capacity(archive.len());
+    let mut entries = Vec::with_capacity(archive.len().min(100_000));
 
     for i in 0..archive.len() {
         let entry = archive.by_index_raw(i)?;
@@ -159,6 +159,8 @@ pub fn create_zip(
 
     for (src_path, rel_path, is_dir) in items {
         if is_cancelled() {
+            drop(writer);
+            let _ = fs::remove_file(output_path);
             bail!("Operation cancelled");
         }
         if is_dir {
@@ -173,6 +175,9 @@ pub fn create_zip(
             let mut input = BufReader::with_capacity(IO_BUFFER_SIZE, File::open(&src_path)?);
             loop {
                 if is_cancelled() {
+                    drop(input);
+                    drop(writer);
+                    let _ = fs::remove_file(output_path);
                     bail!("Operation cancelled");
                 }
                 let n = input.read(&mut buf)?;

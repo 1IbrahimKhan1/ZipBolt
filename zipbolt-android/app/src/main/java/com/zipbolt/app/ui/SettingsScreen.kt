@@ -1,10 +1,12 @@
 package com.zipbolt.app.ui
 
+import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -24,13 +26,15 @@ fun SettingsScreen(
     onSettingsChange: (AppSettingsState) -> Unit,
     onBack: () -> Unit
 ) {
+    BackHandler { onBack() }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Customization & Security", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 }
             )
@@ -81,6 +85,16 @@ fun SettingsScreen(
             HorizontalDivider()
 
             Text("Theme", style = MaterialTheme.typography.titleMedium)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("Follow phone color theme (Material You)", modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = settings.useDynamicColor,
+                        onCheckedChange = { onSettingsChange(settings.copy(useDynamicColor = it)) }
+                    )
+                }
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 ThemeEngine.presets.forEach { preset ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -93,13 +107,15 @@ fun SettingsScreen(
                 }
             }
 
-            OutlinedTextField(
-                value = settings.customAccentHex,
-                onValueChange = { onSettingsChange(settings.copy(customAccentHex = it)) },
-                label = { Text("Custom accent hex (e.g. #FF5722)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (!settings.useDynamicColor) {
+                OutlinedTextField(
+                    value = settings.customAccentHex,
+                    onValueChange = { onSettingsChange(settings.copy(customAccentHex = it)) },
+                    label = { Text("Custom accent hex (e.g. #FF5722)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
             HorizontalDivider()
 
@@ -159,7 +175,7 @@ fun SettingsScreen(
 
             Text("Default Compression Format", style = MaterialTheme.typography.titleSmall)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                SUPPORTED_FORMATS.take(5).forEach { fmt ->
+                SUPPORTED_FORMATS.forEach { fmt ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(
                             selected = settings.defaultFormatId == fmt.id,

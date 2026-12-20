@@ -15,6 +15,17 @@ enum class RowDensity(val id: String, val label: String, val verticalPaddingDp: 
     }
 }
 
+enum class SortMode(val id: String, val label: String) {
+    NAME("name", "Name"),
+    SIZE("size", "Size"),
+    TYPE("type", "Type");
+
+    companion object {
+        fun fromId(id: String?): SortMode =
+            entries.firstOrNull { it.id == id } ?: NAME
+    }
+}
+
 data class CompressionFormatOption(
     val id: String,
     val label: String,
@@ -37,11 +48,14 @@ val SUPPORTED_FORMATS = listOf(
 
 data class AppSettingsState(
     val themeId: String = "dark_obsidian",
+    val useDynamicColor: Boolean = false,
     val customAccentHex: String = "",
     val density: RowDensity = RowDensity.COMFORTABLE,
     val fontScale: Float = 1.0f,
     val showHidden: Boolean = false,
     val foldersFirst: Boolean = true,
+    val sortMode: SortMode = SortMode.NAME,
+    val sortAscending: Boolean = true,
     val defaultFormatId: String = "zip_deflate",
     val defaultLevel: Int = 6,
     val conflictPolicy: String = "overwrite",
@@ -69,11 +83,14 @@ class AppSettingsStore(context: Context) {
 
     fun load(): AppSettingsState = AppSettingsState(
         themeId = prefs.getString("theme_id", "dark_obsidian") ?: "dark_obsidian",
+        useDynamicColor = prefs.getBoolean("use_dynamic_color", false),
         customAccentHex = prefs.getString("custom_accent_hex", "") ?: "",
         density = RowDensity.fromId(prefs.getString("density", "comfortable")),
         fontScale = prefs.getFloat("font_scale", 1.0f),
         showHidden = prefs.getBoolean("show_hidden", false),
         foldersFirst = prefs.getBoolean("folders_first", true),
+        sortMode = SortMode.fromId(prefs.getString("sort_mode", "name")),
+        sortAscending = prefs.getBoolean("sort_ascending", true),
         defaultFormatId = prefs.getString("default_format_id", "zip_deflate") ?: "zip_deflate",
         defaultLevel = prefs.getInt("default_level", 6),
         conflictPolicy = prefs.getString("conflict_policy", "overwrite") ?: "overwrite",
@@ -88,11 +105,14 @@ class AppSettingsStore(context: Context) {
     fun save(state: AppSettingsState) {
         prefs.edit()
             .putString("theme_id", state.themeId)
+            .putBoolean("use_dynamic_color", state.useDynamicColor)
             .putString("custom_accent_hex", state.customAccentHex)
             .putString("density", state.density.id)
             .putFloat("font_scale", state.fontScale)
             .putBoolean("show_hidden", state.showHidden)
             .putBoolean("folders_first", state.foldersFirst)
+            .putString("sort_mode", state.sortMode.id)
+            .putBoolean("sort_ascending", state.sortAscending)
             .putString("default_format_id", state.defaultFormatId)
             .putInt("default_level", state.defaultLevel)
             .putString("conflict_policy", state.conflictPolicy)

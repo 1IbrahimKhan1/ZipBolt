@@ -3,17 +3,37 @@ package com.zipbolt.app.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zipbolt.app.SecurityReportModel
 import com.zipbolt.app.data.AppSettingsState
 import com.zipbolt.app.data.SUPPORTED_FORMATS
+
+private val KNOWN_ARCHIVE_SUFFIXES = listOf(
+    ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst",
+    ".tgz", ".tbz2", ".txz", ".tzst",
+    ".zip", ".7z", ".tar"
+)
+
+private fun stripKnownArchiveExtension(name: String): String {
+    val lower = name.lowercase()
+    for (suffix in KNOWN_ARCHIVE_SUFFIXES) {
+        if (lower.endsWith(suffix) && name.length > suffix.length) {
+            return name.dropLast(suffix.length)
+        }
+    }
+    return name.substringBeforeLast('.', name)
+}
 
 @Composable
 fun ExtractDialog(
@@ -24,6 +44,7 @@ fun ExtractDialog(
 ) {
     var destDir by remember { mutableStateOf(defaultDestDir) }
     var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -41,7 +62,15 @@ fun ExtractDialog(
                     value = password,
                     onValueChange = { password = it },
                     label = { Text("Password (optional)") },
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showPassword) "Hide password" else "Show password"
+                            )
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -186,6 +215,7 @@ fun CompressDialog(
     var filename by remember { mutableStateOf("$defaultName.${selectedFormat.extension}") }
     var level by remember { mutableFloatStateOf(settings.defaultLevel.coerceIn(0, selectedFormat.maxLevel).toFloat()) }
     var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -212,7 +242,7 @@ fun CompressDialog(
                         label = { Text("Format") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
                         modifier = Modifier
-                            .menuAnchor()
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
                             .fillMaxWidth()
                     )
                     ExposedDropdownMenu(
@@ -224,7 +254,7 @@ fun CompressDialog(
                                 text = { Text(fmt.label) },
                                 onClick = {
                                     selectedFormat = fmt
-                                    val stem = filename.substringBefore('.')
+                                    val stem = stripKnownArchiveExtension(filename.trim())
                                     filename = "$stem.${fmt.extension}"
                                     level = level.coerceIn(0f, fmt.maxLevel.toFloat())
                                     expanded = false
@@ -248,7 +278,15 @@ fun CompressDialog(
                         value = password,
                         onValueChange = { password = it },
                         label = { Text("Password (AES-256 optional)") },
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showPassword) "Hide password" else "Show password"
+                                )
+                            }
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -256,7 +294,12 @@ fun CompressDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(filename.trim(), selectedFormat.id, level.toInt(), password) }) {
+            Button(onClick = {
+                val safeName = filename.trim().replace(Regex("[/\\\\:*?\"<>|]"), "_")
+                if (safeName.isNotEmpty() && safeName != "." && safeName != "..") {
+                    onConfirm(safeName, selectedFormat.id, level.toInt(), password)
+                }
+            }) {
                 Text("Compress")
             }
         },
