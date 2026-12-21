@@ -108,6 +108,23 @@ fun BrowserScreen(
     var archiveEntries by remember { mutableStateOf<List<ArchiveEntryModel>>(emptyList()) }
     var fsItems by remember { mutableStateOf<List<File>>(emptyList()) }
 
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var isBusy by remember { mutableStateOf(false) }
+    var busyLabel by remember { mutableStateOf("") }
+    var refreshTrigger by remember { mutableIntStateOf(0) }
+
+    var extractTarget by remember { mutableStateOf<File?>(null) }
+    var pendingScan by remember { mutableStateOf<Triple<File, String, String>?>(null) }
+    var scanResultDialog by remember { mutableStateOf<Pair<SecurityReportModel, () -> Unit>?>(null) }
+    var showCompressDialog by remember { mutableStateOf(false) }
+    var showNewFolderDialog by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<File?>(null) }
+    var fileClipboard by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) } // (paths, isMove)
+    var splitTarget by remember { mutableStateOf<File?>(null) }
+    var checksumDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
     LaunchedEffect(initialArchivePath, incomingArchiveNonce) {
         val path = initialArchivePath ?: return@LaunchedEffect
         val file = File(path)
@@ -127,23 +144,6 @@ fun BrowserScreen(
             fsItems = listed
         }
     }
-
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var isBusy by remember { mutableStateOf(false) }
-    var busyLabel by remember { mutableStateOf("") }
-    var refreshTrigger by remember { mutableIntStateOf(0) }
-
-    var extractTarget by remember { mutableStateOf<File?>(null) }
-    var pendingScan by remember { mutableStateOf<Triple<File, String, String>?>(null) }
-    var scanResultDialog by remember { mutableStateOf<Pair<SecurityReportModel, () -> Unit>?>(null) }
-    var showCompressDialog by remember { mutableStateOf(false) }
-    var showNewFolderDialog by remember { mutableStateOf(false) }
-    var renameTarget by remember { mutableStateOf<File?>(null) }
-    var fileClipboard by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) } // (paths, isMove)
-    var splitTarget by remember { mutableStateOf<File?>(null) }
-    var checksumDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var confirmDelete by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentArchive, refreshTrigger) {
         val arch = currentArchive
